@@ -825,21 +825,50 @@ def test_codex_files_mentioned_compressed(kimi, tmp_path):
 
 
 def test_skip_auto_threads(kimi, tmp_path):
-    f = tmp_path / "rollout.jsonl"
-    lines = [
+    guardian = tmp_path / "guardian.jsonl"
+    g_lines = [
         {"timestamp": "2026-11-26T09:00:00.000Z", "type": "session_meta",
          "payload": {"id": "x", "cwd": "/work/p"}},
-        # only relay content, no human user_message events
-        {"timestamp": "2026-11-26T09:00:01.000Z", "type": "response_item",
+    ] + [
+        {"timestamp": f"2026-11-26T09:00:0{i}000Z".replace("000Z", ":00Z"),
+         "type": "response_item",
+         "payload": {"type": "message", "role": "assistant", "content": [
+             {"type": "output_text", "text": '{"outcome":"allow"}'}]}}
+        for i in (1, 2, 3)
+    ] + [
+        {"timestamp": "2026-11-26T09:00:04.000Z", "type": "response_item",
          "payload": {"type": "message", "role": "assistant", "content": [
              {"type": "output_text", "text": "Выполняю проверку…"}]}},
     ]
-    f.write_text("\n".join(json.dumps(l) for l in lines) + "\n",
-                 encoding="utf-8")
-    assert c2k.convert(str(f), source="codex", skip_existing=False,
+    guardian.write_text(
+        chr(10).join(json.dumps(l) for l in g_lines) + chr(10),
+        encoding="utf-8")
+    # guardian loop (3 verdicts, no human turns): skipped by the flag
+    assert c2k.convert(str(guardian), source="codex", skip_existing=False,
                        keep_auto_threads=False) is None
-    # without the flag it imports
-    assert c2k.convert(str(f), source="codex", skip_existing=False)
+
+    # Claude-sourced import: user text in response_item, no verdicts —
+    # must NOT be treated as an auto thread
+    claude_import = tmp_path / "claude-import.jsonl"
+    c_lines = [
+        {"timestamp": "2026-11-26T09:00:00.000Z", "type": "session_meta",
+         "payload": {"id": "y", "cwd": "/work/p"}},
+        {"timestamp": "2026-11-26T09:00:01.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "user", "content": [
+             {"type": "input_text", "text": "Можешь посмотреть как передать "
+              "маркировку из 1с в диадок"}]}},
+        {"timestamp": "2026-11-26T09:00:02.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "assistant", "content": [
+             {"type": "output_text", "text": "Смотрю варианты…"}]}},
+    ]
+    claude_import.write_text(
+        chr(10).join(json.dumps(l) for l in c_lines) + chr(10),
+        encoding="utf-8")
+    sid = c2k.convert(str(claude_import), source="codex", skip_existing=False,
+                      keep_auto_threads=False)
+    assert sid
+    # without the flag everything imports
+    assert c2k.convert(str(guardian), source="codex", skip_existing=False)
 
 
 def _make_zst(payload: bytes) -> bytes:
