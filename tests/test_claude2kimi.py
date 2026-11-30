@@ -760,8 +760,7 @@ def test_codex_discovery_rules(tmp_path, monkeypatch):
     (sess / "rollout-e.jsonl").write_text(json.dumps(
         {"type": "session_meta",
          "payload": {"id": "t5", "cwd": "/w",
-                     "source": {"subagent": {"other": "guardian"}}}}) + "
-",
+                     "source": {"subagent": {"other": "guardian"}}}}) + "\n",
         encoding="utf-8")
     rollout("rollout-d.jsonl", "t4")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
