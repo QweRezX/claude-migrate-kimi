@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -130,12 +130,33 @@ def discover_sessions(extra_dirs=None, source="claude"):
     """Session .jsonl files for the given source, found by content."""
     found = []
     if source == "codex":
+        interactive = {"cli", "vscode"}
+        threads = {}
         for root in codex_roots(extra_dirs):
             base = root / "sessions" if (root / "sessions").is_dir() else root
             for f in sorted(base.rglob("*.jsonl")):
-                if looks_like_codex_session(f):
-                    found.append(str(f))
-        return found
+                if not looks_like_codex_session(f):
+                    continue
+                try:
+                    with open(f, encoding="utf-8", errors="replace") as fh:
+                        meta = json.loads(fh.readline()).get("payload") or {}
+                except Exception:
+                    continue
+                src = meta.get("source")
+                if src is not None and src not in interactive:
+                    continue  # exec runs and other non-interactive sources
+                if meta.get("parent_thread_id"):
+                    continue  # subagent thread — not a conversation
+                sid = meta.get("id")
+                try:
+                    mtime = f.stat().st_mtime
+                except OSError:
+                    mtime = 0
+                if sid and sid in threads and threads[sid][1] >= mtime:
+                    continue  # keep only the newest rollout per thread
+                threads[sid or str(f)] = (str(f), mtime)
+        return [v[0] for v in threads.values()]
+    
     for root in claude_roots(extra_dirs):
         base = root / "projects" if (root / "projects").is_dir() else root
         for f in sorted(base.rglob("*.jsonl")):
@@ -369,6 +390,11 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
             cwd = cwd or p.get("cwd")
             continue
         ts = ts_ms(e["timestamp"]) if e.get("timestamp") else int(time.time() * 1000)
+        if t == "event_msg" and p.get("type") == "user_message":
+            text = (p.get("message") or p.get("text") or "").strip()
+            if text:
+                msgs.append(("user", text, ts, []))
+            continue
         if t == "response_item" and p.get("type") == "message":
             role = p.get("role")
             if role not in ("user", "assistant"):
@@ -486,6 +512,50 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
         seen.add(key)
         cleaned_msgs.append((role, body, ts, thinks))
     return cleaned_msgs, title, cwd, stats
+
+
+def codex_state_db():
+    """Newest state_*.sqlite under the Codex home (version suffix wins)."""
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    best, best_v = None, -1
+    for f in home.glob("state*.sqlite"):
+        m = re.match(r"state(?:_(\d+))?\.sqlite$", f.name)
+        if m:
+            v = int(m.group(1) or 0)
+            if v > best_v:
+                best, best_v = f, v
+    return best
+
+
+def codex_thread_title(thread_id):
+    """Thread name the user gave in Codex UI, from its state database.
+    Matches the built-in importer: read-only, 3s lock wait, any failure
+    silently yields no title."""
+    db = codex_state_db()
+    if not db or not thread_id:
+        return None
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
+        try:
+            row = con.execute("SELECT name FROM threads WHERE id = ?",
+                              (thread_id,)).fetchone()
+        finally:
+            con.close()
+        name = row[0].strip() if row and isinstance(row[0], str) else ""
+        return name or None
+    except Exception:
+        return None
+
+
+def codex_session_id(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            first = json.loads(f.readline())
+        meta = first.get("payload") or {}
+        return meta.get("id") if first.get("type") == "session_meta" else None
+    except Exception:
+        return None
 
 
 EXTRACTORS = {"claude": extract_messages, "codex": extract_codex}
@@ -640,6 +710,8 @@ def convert(claude_jsonl, forced_ws=None, dry_run=False, with_tools=False,
         return None
     extractor = EXTRACTORS[source]
     msgs, title, cwd, stats = extractor(claude_jsonl, with_tools, with_thinking)
+    if source == "codex" and not title:
+        title = codex_thread_title(codex_session_id(claude_jsonl))
     if not msgs:
         print(f"SKIP {Path(claude_jsonl).name}: no text messages")
         if report is not None:

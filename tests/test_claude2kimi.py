@@ -698,3 +698,68 @@ def test_codex_indexed_transcript_dedup_and_truncate(kimi, tmp_path):
     assert not any("tool exec result" in b for b in bodies)
     # deduped: the assistant text appears exactly once
     assert sum(1 for b in bodies if b.startswith("В коде запрос")) == 1
+
+
+def test_codex_user_message_events(kimi, tmp_path):
+    f = tmp_path / "rollout.jsonl"
+    lines = [
+        {"timestamp": "2026-11-26T10:00:00.000Z", "type": "session_meta",
+         "payload": {"id": "t1", "cwd": "/work/p", "source": "vscode"}},
+        {"timestamp": "2026-11-26T10:00:01.000Z", "type": "event_msg",
+         "payload": {"type": "user_message",
+                     "message": "Исправь ошибку 403 в обработке"}},
+        {"timestamp": "2026-11-26T10:00:02.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "user", "content": [
+             {"type": "input_text",
+              "text": ">>> SENDER USER MESSAGES START\nHost: relay"}]}},
+        {"timestamp": "2026-11-26T10:00:03.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "assistant", "content": [
+             {"type": "output_text", "text": "Исправлено, проверьте."}]}},
+    ]
+    f.write_text("\n".join(json.dumps(l) for l in lines) + "\n",
+                 encoding="utf-8")
+    msgs, _, _, _ = c2k.extract_codex(f)
+    roles = [m[0] for m in msgs]
+    assert roles == ["user", "assistant"]  # real user turn + reply only
+    assert msgs[0][1] == "Исправь ошибку 403 в обработке"
+
+
+def test_codex_title_from_state_db(kimi, tmp_path, monkeypatch):
+    import sqlite3
+    db = tmp_path / "state.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE threads (id TEXT, name TEXT)")
+    con.execute("INSERT INTO threads VALUES ('t1', '  Ошибка 403 Ozon  ')")
+    con.commit(); con.close()
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    assert c2k.codex_thread_title("t1") == "Ошибка 403 Ozon"
+    assert c2k.codex_thread_title("missing") is None
+
+
+def test_codex_discovery_rules(tmp_path, monkeypatch):
+    sess = tmp_path / ".codex" / "sessions" / "2026" / "11"
+    sess.mkdir(parents=True)
+
+    def rollout(name, sid, source="vscode", parent=None):
+        meta = {"id": sid, "cwd": "/w", "source": source}
+        if parent:
+            meta["parent_thread_id"] = parent
+        (sess / name).write_text(json.dumps(
+            {"type": "session_meta", "payload": meta}) + "\n", encoding="utf-8")
+
+    rollout("rollout-a1.jsonl", "t1")
+    rollout("rollout-a2.jsonl", "t1")          # resume dup: older
+    (sess / "rollout-a1.jsonl").write_text(
+        (sess / "rollout-a1.jsonl").read_text(encoding="utf-8"),
+        encoding="utf-8")
+    import os as _os
+    _os.utime(sess / "rollout-a2.jsonl", (2000000000, 2000000000))
+    rollout("rollout-b.jsonl", "t2", source="exec")   # non-interactive
+    rollout("rollout-c.jsonl", "t3", parent="t1")     # subagent
+    rollout("rollout-d.jsonl", "t4")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
+    found = sorted(Path(p).name for p in c2k.discover_sessions(source="codex"))
+    assert found == ["rollout-a2.jsonl", "rollout-d.jsonl"]
+    return
+    found = [p.split("/")[-1] for p in c2k.discover_sessions(source="codex")]
+    assert sorted(found) == ["rollout-a2.jsonl", "rollout-d.jsonl"]

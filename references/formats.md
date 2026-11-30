@@ -104,3 +104,24 @@ Assistant turn:
 
 Note `turnId` is an **integer** in `agent.turn.*` / `turn.*` events but a
 **string** inside `context.append_loop_event` payloads.
+
+## Codex format notes (validated against MoonshotAI/kimi-code source)
+
+The official `@moonshot-ai/session-import` package (packages/session-import in
+the kimi-code repo) classifies Codex rollout records as follows — our
+extractor mirrors it:
+
+- **Real user turns**: `event_msg` records with `type: "user_message"`
+  (`payload.message` / `payload.text`). NOT `response_item` user messages.
+- `response_item` `message`/`user` = source context: relay envelopes,
+  AGENTS.md injections, approval plumbing (filtered heuristically here).
+- `response_item` `message`/`assistant` = assistant dialogue.
+- **Titles**: newest `state_*.sqlite` under the Codex home, table `threads`,
+  `SELECT name FROM threads WHERE id = <session_meta.id>`; read-only,
+  3-second lock wait. Falls back to the first real user line.
+- **Discovery**: keep `source` in {cli, vscode}; skip threads with
+  `parent_thread_id` (subagents); keep only the newest rollout per
+  `session_meta.id` (resumes append or fork files).
+- Reasoning blocks are encrypted by OpenAI; verdict JSONs
+  (`{"outcome": ...}`), review envelopes and tool records are harness
+  internals, not dialogue.
