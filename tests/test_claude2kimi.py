@@ -822,3 +822,21 @@ def test_codex_files_mentioned_compressed(kimi, tmp_path):
                  encoding="utf-8")
     msgs, _, _, _ = c2k.extract_codex(f)
     assert msgs[0][1] == "[image: codex clipboard-a1.png]"
+
+
+def test_skip_auto_threads(kimi, tmp_path):
+    f = tmp_path / "rollout.jsonl"
+    lines = [
+        {"timestamp": "2026-11-26T09:00:00.000Z", "type": "session_meta",
+         "payload": {"id": "x", "cwd": "/work/p"}},
+        # only relay content, no human user_message events
+        {"timestamp": "2026-11-26T09:00:01.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "assistant", "content": [
+             {"type": "output_text", "text": "Выполняю проверку…"}]}},
+    ]
+    f.write_text("\n".join(json.dumps(l) for l in lines) + "\n",
+                 encoding="utf-8")
+    assert c2k.convert(str(f), source="codex", skip_existing=False,
+                       keep_auto_threads=False) is None
+    # without the flag it imports
+    assert c2k.convert(str(f), source="codex", skip_existing=False)

@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.13"
+VERSION = "0.7.14"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -405,7 +405,9 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
     is one session (Codex creates a new file per resume).
     """
     msgs, title, cwd = [], None, None
-    stats = {"skipped_events": {}, "tool_blocks": 0, "thinking_blocks": 0}
+    human_turns = 0
+    stats = {"skipped_events": {}, "tool_blocks": 0, "thinking_blocks": 0,
+             "human_turns": 0}
     for line in Path(codex_jsonl).read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
@@ -426,6 +428,7 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
         if t == "event_msg" and p.get("type") == "user_message":
             text = (p.get("message") or p.get("text") or "").strip()
             if text:
+                human_turns += 1
                 msgs.append(("user", text, ts, []))
             continue
         if t == "response_item" and p.get("type") == "message":
@@ -743,7 +746,7 @@ def build_wire(msgs):
 
 def convert(claude_jsonl, forced_ws=None, dry_run=False, with_tools=False,
             with_thinking=False, since_ms=None, before_ms=None, project=None,
-            rewrite_rules=None, source="claude",
+            rewrite_rules=None, source="claude", keep_auto_threads=True,
             skip_existing=True, imported=None, report=None):
     src = str(Path(claude_jsonl).resolve())
     if skip_existing and imported and norm(src) in imported:
@@ -753,6 +756,14 @@ def convert(claude_jsonl, forced_ws=None, dry_run=False, with_tools=False,
         return None
     extractor = EXTRACTORS[source]
     msgs, title, cwd, stats = extractor(claude_jsonl, with_tools, with_thinking)
+    if (source == "codex" and not keep_auto_threads
+            and stats.get("human_turns", 0) == 0 and msgs):
+        print(f"SKIP {Path(claude_jsonl).name}: auto-generated thread, no "
+              f"human turns (guardian/review loops)")
+        if report is not None:
+            report["filtered"].append({"source": src,
+                                       "reason": "auto_thread"})
+        return None
     if source == "codex" and not title:
         title = codex_thread_title(codex_session_id(claude_jsonl))
     if not msgs:
@@ -1108,11 +1119,13 @@ def migrate_config(dry_run=False, claude_home=None, report=None):
     return actions
 
 
-def update_imported(source="claude", dry_run=False, report=None):
+def update_imported(source="claude", dry_run=False, report=None,
+                    keep_auto_threads=True):
     """Re-import previously-imported sessions in place: appends messages that
     appeared in the source after the import. Sessions without our marker
     (e.g. built-in imports) are not touched and not matchable."""
-    stats = {"updated": [], "uptodate": [], "missing_source": [], "errors": []}
+    stats = {"updated": [], "uptodate": [], "missing_source": [],
+             "skipped_auto": [], "errors": []}
     for state_path in sorted((kimi_home() / "sessions").glob("*/*/state.json")):
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1127,7 +1140,12 @@ def update_imported(source="claude", dry_run=False, report=None):
                       f"no longer exists: {src}")
             continue
         try:
-            msgs, title, cwd, _ = EXTRACTORS[source](src)
+            msgs, title, cwd, st = EXTRACTORS[source](src)
+            if (not keep_auto_threads and st.get("human_turns", 0) == 0
+                    and msgs):
+                stats["skipped_auto"].append(src)
+                print(f"SKIP {Path(src).name}: auto-generated thread")
+                continue
         except Exception as e:
             stats["errors"].append({"source": src, "error": str(e)})
             print(f"ERROR {src}: {e}", file=sys.stderr)
@@ -1349,6 +1367,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("files", nargs="*")
+    p.add_argument("--skip-auto-threads", action="store_true",
+                   help="skip Codex threads with no human user messages "
+                        "(guardian/review loops)")
     p.add_argument("--include-subagents", action="store_true",
                    help="also import child/subagent threads as their own "
                         "sessions (Codex Desktop may show them as chats)")
@@ -1482,6 +1503,7 @@ def main():
                     before_ms=before_ms,
                     project=a.project, rewrite_rules=rewrite_rules,
                     source=a.source,
+                    keep_auto_threads=not a.skip_auto_threads,
                     skip_existing=not a.force, imported=imported, report=report)
         except Exception as e:  # keep batch going, record for the report
             print(f"ERROR {f}: {e}", file=sys.stderr)
