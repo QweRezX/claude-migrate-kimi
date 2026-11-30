@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.11"
+VERSION = "0.7.12"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -126,7 +126,8 @@ def codex_roots(extra=None):
     return out
 
 
-def discover_sessions(extra_dirs=None, source="claude"):
+def discover_sessions(extra_dirs=None, source="claude",
+                      include_subagents=False):
     """Session .jsonl files for the given source, found by content."""
     found = []
     if source == "codex":
@@ -157,9 +158,11 @@ def discover_sessions(extra_dirs=None, source="claude"):
                 if not parent and isinstance(src, dict):
                     spawn = (src.get("subagent") or {}).get("thread_spawn") or {}
                     parent = spawn.get("parent_thread_id")
-                if parent:
+                if parent and not include_subagents:
                     diag["subagent"] += 1
                     continue  # child thread of another conversation
+                if parent:
+                    diag["subagent_included"] = diag.get("subagent_included", 0) + 1
                 if isinstance(src, dict):
                     # object source without a parent is a standalone thread
                     # (Codex Desktop shows it as a chat); the official
@@ -184,6 +187,7 @@ def discover_sessions(extra_dirs=None, source="claude"):
               f"{diag['object_source']} object-source, "
               f"{diag['non_interactive']} non-interactive, "
               f"{diag['subagent']} subagent, "
+              f"{diag.get('subagent_included', 0)} subagents included, "
               f"{diag['superseded']} superseded resumes)")
         print(f"source breakdown: {diag['by_source']}")
         return [v[0] for v in threads.values()]
@@ -1337,6 +1341,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("files", nargs="*")
+    p.add_argument("--include-subagents", action="store_true",
+                   help="also import child/subagent threads as their own "
+                        "sessions (Codex Desktop may show them as chats)")
     p.add_argument("--from", dest="source", default="claude",
                    choices=["claude", "codex"],
                    help="source agent (default: claude)")
@@ -1422,7 +1429,8 @@ def main():
 
     files = list(a.files)
     if a.all:
-        files += discover_sessions(a.claude_dir, a.source)
+        files += discover_sessions(a.claude_dir, a.source,
+                                   a.include_subagents)
     if not files:
         p.error("no sessions found — pass .jsonl files, or --all "
                 "(optionally with --claude-dir DIR)")

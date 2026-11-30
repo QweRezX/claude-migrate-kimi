@@ -3,7 +3,7 @@ name: claude-migrate
 description: Import Claude Code and Codex chat history into Kimi Code as native sessions, plus config (skills, slash commands, CLAUDE.md, MCP). Use when the user asks to migrate, import, or transfer Claude Code or Codex sessions/chats/history into Kimi Code, mentions switching from Claude or Codex, or wants their ~/.claude/projects or ~/.codex/sessions files to appear in the Kimi Code session picker.
 license: MIT
 metadata:
-  version: "0.7.11"
+  version: "0.7.12"
 ---
 
 # Agent sessions → Kimi Code migration
@@ -49,7 +49,10 @@ Script: `scripts/claude2kimi.py` (Python 3.10+, no dependencies).
      `/import-sessions`? It imports the last 15-30 days as native
      sessions WITHOUT our marker, so re-importing them would duplicate.
      If yes, apply `--before <today minus 30 days>` so only older,
-     untouched sessions are offered. The script additionally
+     untouched sessions are offered. If discovery reports skipped
+     subagents and the user recognises them as their chats (Codex
+     Desktop shows child threads separately), re-run with
+     `--include-subagents`. The script additionally
      auto-skips candidates that match an existing native session by
      title + creation day, even if the user answered "no" — report such
      skips to the user instead of forcing.

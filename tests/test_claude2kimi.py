@@ -765,6 +765,11 @@ def test_codex_discovery_rules(tmp_path, monkeypatch):
     rollout("rollout-d.jsonl", "t4")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
     found = sorted(Path(p).name for p in c2k.discover_sessions(source="codex"))
+    # --include-subagents adds the child thread
+    found_all = sorted(
+        Path(p).name
+        for p in c2k.discover_sessions(source="codex", include_subagents=True))
+    assert "rollout-c.jsonl" in found_all
     # object-source WITHOUT a parent is a standalone chat — kept
     assert found == ["rollout-a2.jsonl", "rollout-d.jsonl",
                        "rollout-e.jsonl"]
