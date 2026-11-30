@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.10"
+VERSION = "0.7.11"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -151,15 +151,23 @@ def discover_sessions(extra_dirs=None, source="claude"):
                 src = meta.get("source")
                 kind = "object" if isinstance(src, dict) else str(src)
                 diag["by_source"][kind] = diag["by_source"].get(kind, 0) + 1
+                # a thread is a subagent only if it names a parent — either
+                # top-level parent_thread_id or source.subagent.thread_spawn
+                parent = meta.get("parent_thread_id")
+                if not parent and isinstance(src, dict):
+                    spawn = (src.get("subagent") or {}).get("thread_spawn") or {}
+                    parent = spawn.get("parent_thread_id")
+                if parent:
+                    diag["subagent"] += 1
+                    continue  # child thread of another conversation
                 if isinstance(src, dict):
+                    # object source without a parent is a standalone thread
+                    # (Codex Desktop shows it as a chat); the official
+                    # importer drops these — we keep them
                     diag["object_source"] += 1
-                    continue  # object-shaped source = subagent/spawn metadata
-                if src is not None and src not in interactive:
+                elif src is not None and src not in interactive:
                     diag["non_interactive"] += 1
                     continue  # exec runs and other non-interactive sources
-                if meta.get("parent_thread_id"):
-                    diag["subagent"] += 1
-                    continue  # subagent thread — not a conversation
                 sid = meta.get("id")
                 try:
                     mtime = f.stat().st_mtime

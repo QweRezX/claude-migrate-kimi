@@ -765,7 +765,9 @@ def test_codex_discovery_rules(tmp_path, monkeypatch):
     rollout("rollout-d.jsonl", "t4")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
     found = sorted(Path(p).name for p in c2k.discover_sessions(source="codex"))
-    assert found == ["rollout-a2.jsonl", "rollout-d.jsonl"]
+    # object-source WITHOUT a parent is a standalone chat — kept
+    assert found == ["rollout-a2.jsonl", "rollout-d.jsonl",
+                       "rollout-e.jsonl"]
     return
     found = [p.split("/")[-1] for p in c2k.discover_sessions(source="codex")]
     assert sorted(found) == ["rollout-a2.jsonl", "rollout-d.jsonl"]
