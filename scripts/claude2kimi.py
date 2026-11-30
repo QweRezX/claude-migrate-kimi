@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -782,10 +782,14 @@ def convert(claude_jsonl, forced_ws=None, dry_run=False, with_tools=False,
         return None
     extractor = EXTRACTORS[source]
     msgs, title, cwd, stats = extractor(claude_jsonl, with_tools, with_thinking)
+    verdicts = stats.get("skipped_events", {}).get("codex-verdict", 0)
     if (source == "codex" and not keep_auto_threads
-            and stats.get("human_turns", 0) == 0 and msgs):
-        print(f"SKIP {Path(claude_jsonl).name}: auto-generated thread, no "
-              f"human turns (guardian/review loops)")
+            and stats.get("human_turns", 0) == 0 and verdicts >= 3 and msgs):
+        # guardian/review loops: no human user_message events AND a pile of
+        # approval verdicts. Claude-sourced imports have real user text in
+        # response_item instead of user_message events, but no verdicts.
+        print(f"SKIP {Path(claude_jsonl).name}: auto-generated thread "
+              f"({verdicts} approval verdicts, no human turns)")
         if report is not None:
             report["filtered"].append({"source": src,
                                        "reason": "auto_thread"})
@@ -1168,6 +1172,7 @@ def update_imported(source="claude", dry_run=False, report=None,
         try:
             msgs, title, cwd, st = EXTRACTORS[source](src)
             if (not keep_auto_threads and st.get("human_turns", 0) == 0
+                    and st.get("skipped_events", {}).get("codex-verdict", 0) >= 3
                     and msgs):
                 stats["skipped_auto"].append(src)
                 print(f"SKIP {Path(src).name}: auto-generated thread")
