@@ -33,6 +33,16 @@ affects:
 - Onboarding changes: walk the quickstart literally, as a new user would —
   every step must work when followed word for word.
 
+## Decision log (anti-cycle rule)
+
+Every heuristic or format assumption lives in [DECISIONS.md](DECISIONS.md)
+with a status (`validated` / `superseded` / `rejected`) and a regression
+test. Before changing extraction, filtering or discovery logic, read it.
+Never resurrect a `superseded`/`rejected` approach without new real-data
+evidence. When a heuristic changes, record the old (wrong) and new
+(validated) forms the same day — future sessions start from this file,
+not from memory.
+
 ## Safety invariants (never break)
 
 - The tool only **adds** files; never modify or overwrite existing sessions,
