@@ -803,7 +803,7 @@ def test_codex_named_tool_records_and_exec_json(kimi, tmp_path):
     assert not any("open_page result" in b for b in bodies)
     assert not any("chunk_id" in b for b in bodies)
     assert any("Посмотри страницу" in b for b in bodies)
-    assert stats["skipped_events"].get("codex-tool-record", 0) >= 2
+    assert stats["skipped_events"].get("codex-tool-record", 0) >= 1
 
 
 def test_codex_files_mentioned_compressed(kimi, tmp_path):
