@@ -49,8 +49,9 @@ files from `~/.codex/sessions/` (or `$CODEX_HOME`), one file per session
   `assistant:` lines are unwrapped back into separate messages, so
   imported chats read like real dialogues and titles come from the
   first real message;
-- `.zst`-compressed archives are skipped (decompress with `zstd -d`
-  first if you need them);
+- `.zst`-compressed archives (Codex compresses older sessions) are read
+  transparently — Python 3.14+ (`compression.zstd`) or
+  `pip install zstandard` required;
 - tool calls (`exec` etc.) are included with `--with-tools`.
 
 The wizard (no-args mode) asks for the source as its first question.

@@ -840,3 +840,32 @@ def test_skip_auto_threads(kimi, tmp_path):
                        keep_auto_threads=False) is None
     # without the flag it imports
     assert c2k.convert(str(f), source="codex", skip_existing=False)
+
+
+def _make_zst(payload: bytes) -> bytes:
+    try:
+        from compression import zstd
+        return zstd.compress(payload)
+    except ImportError:
+        import zstandard
+        return zstandard.ZstdCompressor().compress(payload)
+
+
+def test_codex_zst_archives(kimi, tmp_path, monkeypatch):
+    sess = tmp_path / ".codex" / "sessions"
+    sess.mkdir(parents=True)
+    body = "\n".join([
+        json.dumps({"type": "session_meta",
+                    "payload": {"id": "z1", "cwd": "/w", "source": "vscode"}}),
+        json.dumps({"timestamp": "2026-11-20T09:00:01Z",
+                    "type": "event_msg",
+                    "payload": {"type": "user_message",
+                                "message": "Старый заархивированный чат"}}),
+    ]) + "\n"
+    (sess / "rollout-old.jsonl.zst").write_bytes(_make_zst(body.encode("utf-8")))
+    assert c2k.looks_like_codex_session(sess / "rollout-old.jsonl.zst")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
+    found = c2k.discover_sessions(source="codex")
+    assert [Path(f).name for f in found] == ["rollout-old.jsonl.zst"]
+    msgs, _, _, _ = c2k.extract_codex(found[0])
+    assert msgs[0][1] == "Старый заархивированный чат"

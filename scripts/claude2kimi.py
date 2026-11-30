@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.14"
+VERSION = "0.8.0"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -93,21 +93,45 @@ def looks_like_claude_session(path):
     return False
 
 
+def read_rollout_text(path):
+    """Rollout file contents; transparently decompresses .jsonl.zst archives
+    (Codex compresses older sessions). Needs Python 3.14+ (compression.zstd)
+    or the 'zstandard' package for archives."""
+    p = Path(path)
+    if str(p).endswith(".zst"):
+        data = p.read_bytes()
+        try:
+            from compression import zstd
+            return zstd.decompress(data).decode("utf-8", errors="replace")
+        except ImportError:
+            try:
+                import io
+                import zstandard
+                dctx = zstandard.ZstdDecompressor()
+                with dctx.stream_reader(io.BytesIO(data)) as r:
+                    return r.read().decode("utf-8", errors="replace")
+            except ImportError:
+                raise RuntimeError(
+                    f"{p.name} is zstd-compressed; install Python 3.14+ or "
+                    f"'pip install zstandard' to read it")
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
 def looks_like_codex_session(path):
-    """Codex rollouts start with a session_meta event."""
+    """Codex rollouts start with a session_meta event (.jsonl or .jsonl.zst)."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for i, line in enumerate(f):
-                if i > 5:
-                    break
-                try:
-                    e = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if e.get("type") == "session_meta":
-                    return True
-    except OSError:
-        pass
+        text = read_rollout_text(path)
+    except (OSError, RuntimeError):
+        return False
+    for i, line in enumerate(text.splitlines()):
+        if i > 5:
+            break
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if e.get("type") == "session_meta":
+            return True
     return False
 
 
@@ -138,14 +162,17 @@ def discover_sessions(extra_dirs=None, source="claude",
                 "kept": 0, "by_source": {}}
         for root in codex_roots(extra_dirs):
             base = root / "sessions" if (root / "sessions").is_dir() else root
-            for f in sorted(base.rglob("*.jsonl")):
+            for f in sorted(base.rglob("rollout-*.jsonl*")):
+                if not (f.name.endswith(".jsonl")
+                        or f.name.endswith(".jsonl.zst")):
+                    continue
                 diag["files"] += 1
                 if not looks_like_codex_session(f):
                     diag["not_a_session"] += 1
                     continue
                 try:
-                    with open(f, encoding="utf-8", errors="replace") as fh:
-                        meta = json.loads(fh.readline()).get("payload") or {}
+                    meta = json.loads(
+                        read_rollout_text(f).splitlines()[0]).get("payload") or {}
                 except Exception:
                     diag["not_a_session"] += 1
                     continue
@@ -408,7 +435,7 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
     human_turns = 0
     stats = {"skipped_events": {}, "tool_blocks": 0, "thinking_blocks": 0,
              "human_turns": 0}
-    for line in Path(codex_jsonl).read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in read_rollout_text(codex_jsonl).splitlines():
         line = line.strip()
         if not line:
             continue
@@ -596,8 +623,7 @@ def codex_thread_title(thread_id):
 
 def codex_session_id(path):
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            first = json.loads(f.readline())
+        first = json.loads(read_rollout_text(path).splitlines()[0])
         meta = first.get("payload") or {}
         return meta.get("id") if first.get("type") == "session_meta" else None
     except Exception:
