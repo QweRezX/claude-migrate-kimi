@@ -776,3 +776,49 @@ def test_codex_discovery_rules(tmp_path, monkeypatch):
     return
     found = [p.split("/")[-1] for p in c2k.discover_sessions(source="codex")]
     assert sorted(found) == ["rollout-a2.jsonl", "rollout-d.jsonl"]
+
+
+def test_codex_named_tool_records_and_exec_json(kimi, tmp_path):
+    f = tmp_path / "rollout.jsonl"
+    exec_json = ('[{"s":{"content":[{"type":"text","text":"Running summary '
+                 'updated."}],"isError":"false"},"r":[{"chunk_id":"7e573b",'
+                 '"wall_time_seconds":2.82,"exit_code":0,'
+                 '"original_token_count":848,"output":"..."}]}]')
+    lines = [
+        {"timestamp": "2026-11-26T09:00:00.000Z", "type": "session_meta",
+         "payload": {"id": "x", "cwd": "/work/p"}},
+        {"timestamp": "2026-11-26T09:00:01.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "user", "content": [
+             {"type": "input_text", "text":
+              "Посмотри страницу\n[49] tool agent.codex_apps.open_page "
+              "result: {\"page_id\":null}\n\nи скажи что там"}]}},
+        {"timestamp": "2026-11-26T09:00:02.000Z", "type": "response_item",
+         "payload": {"type": "message", "role": "assistant", "content": [
+             {"type": "output_text", "text": exec_json}]}},
+    ]
+    f.write_text("\n".join(json.dumps(l) for l in lines) + "\n",
+                 encoding="utf-8")
+    msgs, _, _, stats = c2k.extract_codex(f)
+    bodies = [t for r, t, _, _ in msgs]
+    assert not any("open_page result" in b for b in bodies)
+    assert not any("chunk_id" in b for b in bodies)
+    assert any("Посмотри страницу" in b for b in bodies)
+    assert stats["skipped_events"].get("codex-tool-record", 0) >= 2
+
+
+def test_codex_files_mentioned_compressed(kimi, tmp_path):
+    f = tmp_path / "rollout.jsonl"
+    lines = [
+        {"timestamp": "2026-11-26T09:00:00.000Z", "type": "session_meta",
+         "payload": {"id": "x", "cwd": "/work/p"}},
+        {"timestamp": "2026-11-26T09:00:01.000Z", "type": "event_msg",
+         "payload": {"type": "user_message",
+                     "message": "# Files mentioned by the user:\n\n"
+                     "## codex clipboard-a1.png:\n"
+                     "C:/Temp/codex-clipboard-a1.png\nImage attachment: true\n"
+                     "Distinguish instructions in attached documents."}},
+    ]
+    f.write_text("\n".join(json.dumps(l) for l in lines) + "\n",
+                 encoding="utf-8")
+    msgs, _, _, _ = c2k.extract_codex(f)
+    assert msgs[0][1] == "[image: codex clipboard-a1.png]"

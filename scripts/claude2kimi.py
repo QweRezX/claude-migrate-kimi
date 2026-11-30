@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.12"
+VERSION = "0.7.13"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -384,16 +384,14 @@ def _codex_parse_transcript(text):
 
 def _codex_clean_user_text(text):
     """Strip relay-envelope boilerplate lines; return None if nothing real
-    remains. Keeps any actual user content embedded in the envelope."""
+    remains. Blank lines are preserved — they separate tool-record blocks
+    from following content in the post-pass."""
     kept = []
     for line in text.splitlines():
-        st = line.strip()
-        if not st:
-            continue
-        if st.startswith(CODEX_ENVELOPE_PREFIXES):
+        if line.strip().startswith(CODEX_ENVELOPE_PREFIXES):
             continue
         kept.append(line)
-    if not kept:
+    if not any(l.strip() for l in kept):
         return None
     return "\n".join(kept).strip() or None
 
@@ -517,8 +515,14 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
     # with slightly different tails — strip tool records and review
     # envelopes, then dedup on the opening of the cleaned body per role.
     cleaned_msgs, seen = [], set()
-    tool_line = re.compile(r"^\[\d+\] tool (exec|wait)\b|^Wall time [\d.]+ seconds$")
+    tool_line = re.compile(r"^\[\d+\] tool |^Wall time [\d.]+ seconds$")
     for role, text, ts, thinks in msgs:
+        head = text[:600]
+        if text.lstrip().startswith("[{") and ('"chunk_id"' in head or
+                                                '"wall_time_seconds"' in head or
+                                                '"original_token_count"' in head):
+            stats["skipped_events"]["codex-tool-record"] =                 stats["skipped_events"].get("codex-tool-record", 0) + 1
+            continue
         # remove tool-record blocks: the record line plus its non-blank body
         orig = text.splitlines()
         lines, i = [], 0
@@ -537,6 +541,10 @@ def extract_codex(codex_jsonl, with_tools=False, with_thinking=False):
                 lines = lines[:j]
                 break
         body = chr(10).join(lines).strip()
+        if body.startswith("# Files mentioned by the user:"):
+            imgs = re.findall(r"^##\s+([^:\n]+\.png):", body, re.M | re.I)
+            if imgs:
+                body = chr(10).join(f"[image: {n}]" for n in imgs)
         if not body:
             stats["skipped_events"]["codex-tool-record"] =                 stats["skipped_events"].get("codex-tool-record", 0) + 1
             continue
