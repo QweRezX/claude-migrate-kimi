@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.9"
+VERSION = "0.7.10"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -132,22 +132,33 @@ def discover_sessions(extra_dirs=None, source="claude"):
     if source == "codex":
         interactive = {"cli", "vscode"}
         threads = {}
+        diag = {"files": 0, "not_a_session": 0, "object_source": 0,
+                "non_interactive": 0, "subagent": 0, "superseded": 0,
+                "kept": 0, "by_source": {}}
         for root in codex_roots(extra_dirs):
             base = root / "sessions" if (root / "sessions").is_dir() else root
             for f in sorted(base.rglob("*.jsonl")):
+                diag["files"] += 1
                 if not looks_like_codex_session(f):
+                    diag["not_a_session"] += 1
                     continue
                 try:
                     with open(f, encoding="utf-8", errors="replace") as fh:
                         meta = json.loads(fh.readline()).get("payload") or {}
                 except Exception:
+                    diag["not_a_session"] += 1
                     continue
                 src = meta.get("source")
+                kind = "object" if isinstance(src, dict) else str(src)
+                diag["by_source"][kind] = diag["by_source"].get(kind, 0) + 1
                 if isinstance(src, dict):
+                    diag["object_source"] += 1
                     continue  # object-shaped source = subagent/spawn metadata
                 if src is not None and src not in interactive:
+                    diag["non_interactive"] += 1
                     continue  # exec runs and other non-interactive sources
                 if meta.get("parent_thread_id"):
+                    diag["subagent"] += 1
                     continue  # subagent thread — not a conversation
                 sid = meta.get("id")
                 try:
@@ -155,8 +166,18 @@ def discover_sessions(extra_dirs=None, source="claude"):
                 except OSError:
                     mtime = 0
                 if sid and sid in threads and threads[sid][1] >= mtime:
+                    diag["superseded"] += 1
                     continue  # keep only the newest rollout per thread
                 threads[sid or str(f)] = (str(f), mtime)
+                diag["kept"] += 1
+        print(f"Discovery diagnostics: {diag['files']} rollout files -> "
+              f"{diag['kept']} sessions "
+              f"(skipped: {diag['not_a_session']} not sessions, "
+              f"{diag['object_source']} object-source, "
+              f"{diag['non_interactive']} non-interactive, "
+              f"{diag['subagent']} subagent, "
+              f"{diag['superseded']} superseded resumes)")
+        print(f"source breakdown: {diag['by_source']}")
         return [v[0] for v in threads.values()]
     
     for root in claude_roots(extra_dirs):
