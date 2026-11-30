@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.7.8"
+VERSION = "0.7.9"
 IMPORT_MARKER = "claude-code"
 
 def kimi_home():
@@ -143,6 +143,8 @@ def discover_sessions(extra_dirs=None, source="claude"):
                 except Exception:
                     continue
                 src = meta.get("source")
+                if isinstance(src, dict):
+                    continue  # object-shaped source = subagent/spawn metadata
                 if src is not None and src not in interactive:
                     continue  # exec runs and other non-interactive sources
                 if meta.get("parent_thread_id"):

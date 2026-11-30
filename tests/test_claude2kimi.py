@@ -756,6 +756,13 @@ def test_codex_discovery_rules(tmp_path, monkeypatch):
     _os.utime(sess / "rollout-a2.jsonl", (2000000000, 2000000000))
     rollout("rollout-b.jsonl", "t2", source="exec")   # non-interactive
     rollout("rollout-c.jsonl", "t3", parent="t1")     # subagent
+    # object-shaped source (subagent spawn metadata) must not crash discovery
+    (sess / "rollout-e.jsonl").write_text(json.dumps(
+        {"type": "session_meta",
+         "payload": {"id": "t5", "cwd": "/w",
+                     "source": {"subagent": {"other": "guardian"}}}}) + "
+",
+        encoding="utf-8")
     rollout("rollout-d.jsonl", "t4")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
     found = sorted(Path(p).name for p in c2k.discover_sessions(source="codex"))
